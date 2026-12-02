@@ -1,10 +1,10 @@
-use crate::inference::types::{BoundingBox, FaceLandmarks, DetectedFace};
+use crate::inference::types::{BoundingBox, DetectedFace, FaceLandmarks};
 
 #[derive(Debug, Clone)]
 pub struct ScrfdAnchor {
     pub x: f32,
     pub y: f32,
-    pub stride: f32,    
+    pub stride: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -60,7 +60,7 @@ impl ScrfdDecoder {
     }
 
     pub fn decode(
-        &self, 
+        &self,
         anchors: &[ScrfdAnchor],
         raw_scores: &[f32],
         raw_bboxes: &[f32],
@@ -85,7 +85,13 @@ impl ScrfdDecoder {
             let x2 = anchor.x + dx2;
             let y2 = anchor.y + dy2;
 
-            let bbox = BoundingBox { x1, y1, x2, y2, score };
+            let bbox = BoundingBox {
+                x1,
+                y1,
+                x2,
+                y2,
+                score,
+            };
 
             let landmarks = raw_kps.map(|kps_slice| {
                 let kps_offset = i * 10;
@@ -137,25 +143,29 @@ mod tests {
         };
         let decoder = ScrfdDecoder::new(config);
 
-        let anchors = vec![ScrfdAnchor { x: 40.0, y: 40.0, stride: 8.0 }];
+        let anchors = vec![ScrfdAnchor {
+            x: 40.0,
+            y: 40.0,
+            stride: 8.0,
+        }];
         let scores = vec![0.95];
-        
+
         let bboxes = vec![2.0, 2.0, 5.0, 5.0];
 
         // (1, 1), (3, 1), (2, 2), (1, 3), (3, 3)
         let kps = vec![
-            1.0, 1.0,  // Eye L: (40+8, 40+8) = (48, 48)
-            3.0, 1.0,  // Eye R: (40+24, 40+8) = (64, 48)
-            2.0, 2.0,  // Nose:  (40+16, 40+16) = (56, 56)
-            1.0, 3.0,  // Mouth L: (48, 64)
-            3.0, 3.0,  // Mouth R: (64, 64)
+            1.0, 1.0, // Eye L: (40+8, 40+8) = (48, 48)
+            3.0, 1.0, // Eye R: (40+24, 40+8) = (64, 48)
+            2.0, 2.0, // Nose:  (40+16, 40+16) = (56, 56)
+            1.0, 3.0, // Mouth L: (48, 64)
+            3.0, 3.0, // Mouth R: (64, 64)
         ];
 
         let faces = decoder.decode(&anchors, &scores, &bboxes, Some(&kps));
 
         assert_eq!(faces.len(), 1);
         let face = &faces[0];
-        
+
         assert_eq!(face.bbox.x1, 24.0);
         assert_eq!(face.bbox.y1, 24.0);
         assert_eq!(face.bbox.x2, 80.0);

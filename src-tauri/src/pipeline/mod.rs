@@ -6,8 +6,6 @@ pub use config::PipelineConfig;
 pub use processor::FrameProcessor;
 pub use state::PipelineState;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use anyhow::{anyhow, Result};
 use bytes::Bytes;
 use crossbeam_channel::{bounded, Receiver, Sender};
@@ -16,6 +14,8 @@ use nokhwa::pixel_format::RgbAFormat;
 use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
 use nokhwa::Camera;
 use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use tracing::{error, info};
 
 use crate::inference::types::DetectedFace;
@@ -100,7 +100,8 @@ impl FramePipeline {
 
         std::thread::spawn(move || {
             let index = CameraIndex::Index(camera_idx);
-            let requested = RequestedFormat::new::<RgbAFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
+            let requested =
+                RequestedFormat::new::<RgbAFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
 
             let mut camera = match Camera::new(index, requested) {
                 Ok(cam) => cam,
@@ -154,7 +155,13 @@ impl FramePipeline {
             info!("Camera stream stopped");
         });
 
-        Ok((Self { is_running, frame_rx }, stop_tx))
+        Ok((
+            Self {
+                is_running,
+                frame_rx,
+            },
+            stop_tx,
+        ))
     }
 }
 

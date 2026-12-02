@@ -2,12 +2,12 @@ use anyhow::Result;
 //use image::*;
 use ndarray::Array4;
 
+pub mod blending;
+pub mod detector;
+pub mod inswapper;
 pub mod nms;
 pub mod scrfd;
-pub mod detector;
-pub mod inswapper;  
 pub mod transform;
-pub mod blending;
 
 pub fn preprocess_frame(
     raw_bytes: &[u8],

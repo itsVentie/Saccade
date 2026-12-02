@@ -42,29 +42,32 @@ impl ScrfdDetector {
     }
 
     pub fn detect(&mut self, input_tensor: Array4<f32>) -> Result<Vec<DetectedFace>> {
-    let raw_outputs = self.engine.run_inference(input_tensor)?;
+        let raw_outputs = self.engine.run_inference(input_tensor)?;
 
         if raw_outputs.len() < 2 {
-            return Err(anyhow!("SCRFD output count mismatch: expected at least 2 outputs (scores, bboxes)"));
+            return Err(anyhow!(
+                "SCRFD output count mismatch: expected at least 2 outputs (scores, bboxes)"
+            ));
         }
 
         let raw_scores = raw_outputs[0].as_slice();
         let raw_bboxes = raw_outputs[1].as_slice();
         let raw_kps = raw_outputs.get(2).map(|v| v.as_slice());
 
-        let raw_detections = self.decoder.decode(
-            &self.anchors,
-            raw_scores,
-            raw_bboxes,
-            raw_kps,
-        );
+        let raw_detections = self
+            .decoder
+            .decode(&self.anchors, raw_scores, raw_bboxes, raw_kps);
 
         let boxes_to_filter: Vec<_> = raw_detections.iter().map(|d| d.bbox.clone()).collect();
         let kept_boxes = non_max_suppression(boxes_to_filter, self.iou_threshold);
 
         let filtered_detections = raw_detections
             .into_iter()
-            .filter(|d| kept_boxes.iter().any(|kb| (kb.score - d.bbox.score).abs() < f32::EPSILON))
+            .filter(|d| {
+                kept_boxes
+                    .iter()
+                    .any(|kb| (kb.score - d.bbox.score).abs() < f32::EPSILON)
+            })
             .collect();
 
         Ok(filtered_detections)

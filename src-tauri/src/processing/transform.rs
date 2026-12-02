@@ -120,10 +120,7 @@ pub fn estimate_similarity_transform(src_kps: &[[f32; 2]; 5]) -> Option<AffineMa
     })
 }
 
-pub fn warp_affine_128(
-    input: &Array4<f32>,
-    matrix: &AffineMatrix2x3,
-) -> Option<Array4<f32>> {
+pub fn warp_affine_128(input: &Array4<f32>, matrix: &AffineMatrix2x3) -> Option<Array4<f32>> {
     let inv_mat = matrix.invert()?;
     let h_src = input.shape()[2] as f32;
     let w_src = input.shape()[3] as f32;

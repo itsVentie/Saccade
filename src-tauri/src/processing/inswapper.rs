@@ -35,10 +35,8 @@ impl InswapperPipeline {
     ) -> Result<Array4<f32>> {
         Self::validate_embedding(source_embedding)?;
 
-        let _embedding_tensor = Array2::from_shape_vec(
-            (1, 512),
-            source_embedding.to_vec(),
-        ).map_err(|e| anyhow!("Failed to reshape source embedding tensor: {e}"))?;
+        let _embedding_tensor = Array2::from_shape_vec((1, 512), source_embedding.to_vec())
+            .map_err(|e| anyhow!("Failed to reshape source embedding tensor: {e}"))?;
 
         let mut engine = self
             .engine
@@ -52,11 +50,12 @@ impl InswapperPipeline {
         }
 
         let output_data = &raw_outputs[0];
-        
+
         let swapped_tensor = Array4::from_shape_vec(
             (1, 3, self.input_shape.0, self.input_shape.1),
             output_data.clone(),
-        ).map_err(|e| anyhow!("Failed to reconstruct output swapped image tensor: {e}"))?;
+        )
+        .map_err(|e| anyhow!("Failed to reconstruct output swapped image tensor: {e}"))?;
 
         Ok(swapped_tensor)
     }
@@ -74,16 +73,19 @@ mod tests {
     fn test_invalid_source_embedding_length() {
         let invalid_emb = vec![0.0f32; 256];
         let result = InswapperPipeline::validate_embedding(&invalid_emb);
-        
+
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Invalid source embedding length"));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("Invalid source embedding length"));
     }
 
     #[test]
     fn test_valid_source_embedding_length() {
         let valid_emb = vec![0.0f32; 512];
         let result = InswapperPipeline::validate_embedding(&valid_emb);
-        
+
         assert!(result.is_ok());
     }
 }

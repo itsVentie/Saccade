@@ -1,5 +1,5 @@
-use ndarray::{Array2, Array4};
 use super::transform::AffineMatrix2x3;
+use ndarray::{Array2, Array4};
 
 pub fn generate_feathered_mask(size: usize, margin_ratio: f32) -> Array2<f32> {
     let mut mask = Array2::<f32>::zeros((size, size));
