@@ -6,7 +6,7 @@ use crate::inference::InferenceEngine;
 
 pub struct InswapperPipeline {
     engine: Mutex<InferenceEngine>,
-    input_shape: (usize, usize), // (128, 128)
+    input_shape: (usize, usize),
 }
 
 impl InswapperPipeline {

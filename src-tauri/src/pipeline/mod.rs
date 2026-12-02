@@ -46,7 +46,6 @@ impl VideoFrame {
             ));
         }
 
-        // RGBA [H, W, 4]
         let rgba_view = ArrayView3::from_shape((h, w, 4), &self.data)
             .map_err(|e| anyhow!("Failed to view frame data: {e}"))?;
 

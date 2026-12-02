@@ -4,12 +4,12 @@ use ndarray::Array4;
 use crate::inference::types::DetectedFace;
 use crate::inference::InferenceEngine;
 use crate::processing::nms::non_max_suppression;
-use crate::processing::scrfd::{ScrfdAnchor, ScrfdConfig, ScrfdDecoder};
+use crate::processing::scrfd::{ScrfdConfig, ScrfdDecoder};
 
 pub struct ScrfdDetector {
     engine: InferenceEngine,
     decoder: ScrfdDecoder,
-    anchors: Vec<ScrfdAnchor>,
+    input_name: String,
     iou_threshold: f32,
     input_size: (usize, usize),
 }
@@ -22,52 +22,83 @@ impl ScrfdDetector {
         iou_threshold: f32,
         score_threshold: f32,
     ) -> Result<Self> {
+        if input_width == 0 || input_height == 0 {
+            return Err(anyhow!("SCRFD input dimensions must be greater than zero"));
+        }
+
+        if !iou_threshold.is_finite() || !(0.0..=1.0).contains(&iou_threshold) {
+            return Err(anyhow!("Invalid SCRFD IoU threshold: {iou_threshold}"));
+        }
+
         let engine = InferenceEngine::new(model_path)?;
+
+        let input_names = engine.input_names();
+
+        if input_names.len() != 1 {
+            return Err(anyhow!(
+                "SCRFD expects exactly one input tensor, \
+                 model declares {}: {}",
+                input_names.len(),
+                input_names.join(", ")
+            ));
+        }
+
+        let input_name = input_names
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow!("SCRFD model has no inputs"))?;
 
         let config = ScrfdConfig {
             score_threshold,
             ..Default::default()
         };
 
-        let decoder = ScrfdDecoder::new(config);
-        let anchors = decoder.generate_anchors(input_width, input_height);
+        let decoder = ScrfdDecoder::new(config)?;
 
         Ok(Self {
             engine,
             decoder,
-            anchors,
+            input_name,
             iou_threshold,
             input_size: (input_width, input_height),
         })
     }
 
     pub fn detect(&mut self, input_tensor: Array4<f32>) -> Result<Vec<DetectedFace>> {
-        let raw_outputs = self.engine.run_inference(input_tensor)?;
+        let shape = input_tensor.shape();
 
-        if raw_outputs.len() < 2 {
+        let expected_shape = [1, 3, self.input_size.1, self.input_size.0];
+
+        if shape != expected_shape {
             return Err(anyhow!(
-                "SCRFD output count mismatch: expected at least 2 outputs (scores, bboxes)"
+                "Invalid SCRFD input tensor shape: expected {:?}, got {:?}",
+                expected_shape,
+                shape
             ));
         }
 
-        let raw_scores = raw_outputs[0].as_slice();
-        let raw_bboxes = raw_outputs[1].as_slice();
-        let raw_kps = raw_outputs.get(2).map(|v| v.as_slice());
+        let raw_outputs = self
+            .engine
+            .run_inference_named(vec![(self.input_name.clone(), input_tensor.into_dyn())])?;
 
-        let raw_detections = self
-            .decoder
-            .decode(&self.anchors, raw_scores, raw_bboxes, raw_kps);
+        let raw_detections =
+            self.decoder
+                .decode(self.input_size.0, self.input_size.1, &raw_outputs)?;
 
-        let boxes_to_filter: Vec<_> = raw_detections.iter().map(|d| d.bbox.clone()).collect();
-        let kept_boxes = non_max_suppression(boxes_to_filter, self.iou_threshold);
+        if raw_detections.is_empty() {
+            return Ok(Vec::new());
+        }
 
-        let filtered_detections = raw_detections
+        let boxes: Vec<_> = raw_detections
+            .iter()
+            .map(|detection| detection.bbox.clone())
+            .collect();
+
+        let kept_indices = non_max_suppression(&boxes, self.iou_threshold);
+
+        let filtered_detections = kept_indices
             .into_iter()
-            .filter(|d| {
-                kept_boxes
-                    .iter()
-                    .any(|kb| (kb.score - d.bbox.score).abs() < f32::EPSILON)
-            })
+            .map(|index| raw_detections[index].clone())
             .collect();
 
         Ok(filtered_detections)
