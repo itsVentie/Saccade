@@ -9,7 +9,7 @@ pub use state::PipelineState;
 use anyhow::{anyhow, Result};
 use bytes::Bytes;
 use crossbeam_channel::{bounded, Receiver, Sender};
-use ndarray::{Array4, ArrayView3};
+use ndarray::Array4;
 use nokhwa::pixel_format::RgbAFormat;
 use nokhwa::utils::{CameraIndex, RequestedFormat, RequestedFormatType};
 use nokhwa::Camera;
@@ -21,6 +21,7 @@ use tracing::{error, info};
 use crate::inference::types::DetectedFace;
 use crate::processing::detector::ScrfdDetector;
 use crate::processing::inswapper::InswapperPipeline;
+use crate::processing::{preprocess_frame, PreprocessedFrame};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CameraDeviceInfo {
@@ -36,34 +37,18 @@ pub struct VideoFrame {
 }
 
 impl VideoFrame {
-    pub fn to_input_tensor(&self) -> Result<Array4<f32>> {
-        let (h, w) = (self.height as usize, self.width as usize);
-        if self.data.len() != w * h * 4 {
-            return Err(anyhow!(
-                "Invalid frame buffer length: expected {}, got {}",
-                w * h * 4,
-                self.data.len()
-            ));
-        }
-
-        let rgba_view = ArrayView3::from_shape((h, w, 4), &self.data)
-            .map_err(|e| anyhow!("Failed to view frame data: {e}"))?;
-
-        let mut tensor = Array4::<f32>::zeros((1, 3, h, w));
-
-        for y in 0..h {
-            for x in 0..w {
-                let r = rgba_view[[y, x, 0]] as f32;
-                let g = rgba_view[[y, x, 1]] as f32;
-                let b = rgba_view[[y, x, 2]] as f32;
-
-                tensor[[0, 0, y, x]] = r;
-                tensor[[0, 1, y, x]] = g;
-                tensor[[0, 2, y, x]] = b;
-            }
-        }
-
-        Ok(tensor)
+    pub fn to_preprocessed_frame(
+        &self,
+        target_width: usize,
+        target_height: usize,
+    ) -> Result<PreprocessedFrame> {
+        preprocess_frame(
+            self.data.as_ref(),
+            self.width,
+            self.height,
+            target_width,
+            target_height,
+        )
     }
 }
 
@@ -92,32 +77,42 @@ impl FramePipeline {
     }
 
     pub fn start_capture(camera_idx: u32, queue_capacity: usize) -> Result<(Self, Sender<()>)> {
+        if queue_capacity == 0 {
+            return Err(anyhow!(
+                "Camera frame queue capacity must be greater than zero"
+            ));
+        }
+
         let (frame_tx, frame_rx) = bounded::<VideoFrame>(queue_capacity);
         let (stop_tx, stop_rx) = bounded::<()>(1);
+
         let is_running = Arc::new(AtomicBool::new(true));
-        let is_running_thread = is_running.clone();
+        let is_running_thread = Arc::clone(&is_running);
 
         std::thread::spawn(move || {
             let index = CameraIndex::Index(camera_idx);
+
             let requested =
                 RequestedFormat::new::<RgbAFormat>(RequestedFormatType::AbsoluteHighestFrameRate);
 
             let mut camera = match Camera::new(index, requested) {
-                Ok(cam) => cam,
+                Ok(camera) => camera,
                 Err(err) => {
                     error!("Failed to open camera device: {err}");
+                    is_running_thread.store(false, Ordering::Release);
                     return;
                 }
             };
 
             if let Err(err) = camera.open_stream() {
                 error!("Failed to open camera stream: {err}");
+                is_running_thread.store(false, Ordering::Release);
                 return;
             }
 
             info!("Camera stream started successfully");
 
-            while is_running_thread.load(Ordering::Relaxed) {
+            while is_running_thread.load(Ordering::Acquire) {
                 if stop_rx.try_recv().is_ok() {
                     break;
                 }
@@ -125,7 +120,7 @@ impl FramePipeline {
                 match camera.frame() {
                     Ok(frame) => {
                         let decoded = match frame.decode_image::<RgbAFormat>() {
-                            Ok(img) => img,
+                            Ok(image) => image,
                             Err(err) => {
                                 error!("Frame decode error: {err}");
                                 continue;
@@ -151,6 +146,9 @@ impl FramePipeline {
             }
 
             let _ = camera.stop_stream();
+
+            is_running_thread.store(false, Ordering::Release);
+
             info!("Camera stream stopped");
         });
 
@@ -173,6 +171,7 @@ pub struct FaceSwapPipeline {
 impl FaceSwapPipeline {
     pub fn new(scrfd_model_path: &str, inswapper_model_path: &str) -> Result<Self> {
         let detector = ScrfdDetector::new(scrfd_model_path, 640, 640, 0.4, 0.5)?;
+
         let swapper = InswapperPipeline::new(inswapper_model_path)?;
 
         Ok(Self {
@@ -184,7 +183,9 @@ impl FaceSwapPipeline {
 
     pub fn set_source_embedding(&mut self, embedding: Vec<f32>) -> Result<()> {
         InswapperPipeline::validate_embedding(&embedding)?;
+
         self.source_embedding = Some(embedding);
+
         Ok(())
     }
 
@@ -192,16 +193,24 @@ impl FaceSwapPipeline {
         &mut self,
         frame: &VideoFrame,
     ) -> Result<(Vec<DetectedFace>, Option<Array4<f32>>)> {
-        let input_tensor = frame.to_input_tensor()?;
-        let detected_faces = self.detector.detect(input_tensor)?;
+        let (target_width, target_height) = self.detector.input_size();
+
+        let PreprocessedFrame { tensor, transform } =
+            frame.to_preprocessed_frame(target_width, target_height)?;
+
+        let detections = self.detector.detect(tensor)?;
+
+        let detected_faces = transform.restore_detections(detections);
 
         if detected_faces.is_empty() {
-            return Ok((vec![], None));
+            return Ok((Vec::new(), None));
         }
 
         let swapped_crop = if let Some(ref embedding) = self.source_embedding {
             let target_crop = Array4::zeros((1, 3, 128, 128));
+
             let swapped = self.swapper.swap_face(target_crop, embedding)?;
+
             Some(swapped)
         } else {
             None
